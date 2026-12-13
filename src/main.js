@@ -27,6 +27,7 @@ const app = document.querySelector('#app');
 let cloudGuests = [];
 let guestDataStatus = '';
 let weddingId = null;
+let weddingWasCreated = false;
 const guestSeeds = [
   { id: 'household-1', side: 'Bride', name: 'The Fernando family', category: "Family - Mother's side", phone: '+94 77 123 4567', priority: 'Must invite', invitation: 'Not sent', remarks: 'Confirm children’s meal preferences.', updated: Date.now(), members: [{ name: 'Nimal Fernando', type: 'Adult', relation: 'Uncle', rsvp: 'Confirmed', alcohol: 'Yes' }, { name: 'Shanthi Fernando', type: 'Adult', relation: 'Aunt', rsvp: 'Confirmed', alcohol: 'No' }, { name: 'Maya Fernando', type: 'Child', relation: 'Daughter', rsvp: 'Pending', alcohol: 'No' }] },
   { id: 'household-2', side: 'Groom', name: 'The Perera family', category: "Family - Father's side", phone: '+94 71 555 0198', priority: 'Must invite', invitation: 'Sent', remarks: '', updated: Date.now(), members: [{ name: 'Dinesh Perera', type: 'Adult', relation: 'Brother', rsvp: 'Confirmed', alcohol: 'Yes' }, { name: 'Anu Perera', type: 'Adult', relation: 'Sister-in-law', rsvp: 'Pending', alcohol: 'Unknown' }] },
@@ -40,9 +41,10 @@ async function ensureWedding() {
   if (weddingId) return weddingId;
   const existing = await supabase.from('weddings').select('id').eq('owner_id', state.user.id).limit(1).maybeSingle();
   if (existing.error) throw existing.error;
-  if (existing.data?.id) { weddingId = existing.data.id; return weddingId; }
+  if (existing.data?.id) { weddingWasCreated = false; weddingId = existing.data.id; return weddingId; }
   const created = await supabase.from('weddings').insert({ owner_id: state.user.id, partner_one: 'Amelia', partner_two: 'James', wedding_date: '2025-10-18', budget: 12450 }).select('id').single();
   if (created.error) throw created.error;
+  weddingWasCreated = true;
   weddingId = created.data.id;
   return weddingId;
 }
@@ -54,7 +56,7 @@ async function loadGuestData() {
     const result = await supabase.from('guest_households').select('*, members:guest_members(*)').eq('wedding_id', id).order('created_at', { ascending: true });
     if (result.error) throw result.error;
     cloudGuests = (result.data || []).map((guest) => ({ ...guest, members: (guest.members || []).sort((a, b) => new Date(a.created_at) - new Date(b.created_at)) }));
-    if (!cloudGuests.length) {
+    if (!cloudGuests.length && weddingWasCreated) {
       for (const seed of guestSeeds) await persistGuestHousehold(seed, false);
       const seeded = await supabase.from('guest_households').select('*, members:guest_members(*)').eq('wedding_id', id).order('created_at', { ascending: true });
       if (seeded.error) throw seeded.error;
