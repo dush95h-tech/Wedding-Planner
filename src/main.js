@@ -24,18 +24,71 @@ const demoData = {
 
 let state = { session: null, page: 'overview', user: null, loading: true };
 const app = document.querySelector('#app');
-const guestStorageKey = 'everly-guest-list-v2';
+let cloudGuests = [];
+let guestDataStatus = '';
+let weddingId = null;
 const guestSeeds = [
   { id: 'household-1', side: 'Bride', name: 'The Fernando family', category: "Family - Mother's side", phone: '+94 77 123 4567', priority: 'Must invite', invitation: 'Not sent', remarks: 'Confirm children’s meal preferences.', updated: Date.now(), members: [{ name: 'Nimal Fernando', type: 'Adult', relation: 'Uncle', rsvp: 'Confirmed', alcohol: 'Yes' }, { name: 'Shanthi Fernando', type: 'Adult', relation: 'Aunt', rsvp: 'Confirmed', alcohol: 'No' }, { name: 'Maya Fernando', type: 'Child', relation: 'Daughter', rsvp: 'Pending', alcohol: 'No' }] },
   { id: 'household-2', side: 'Groom', name: 'The Perera family', category: "Family - Father's side", phone: '+94 71 555 0198', priority: 'Must invite', invitation: 'Sent', remarks: '', updated: Date.now(), members: [{ name: 'Dinesh Perera', type: 'Adult', relation: 'Brother', rsvp: 'Confirmed', alcohol: 'Yes' }, { name: 'Anu Perera', type: 'Adult', relation: 'Sister-in-law', rsvp: 'Pending', alcohol: 'Unknown' }] },
   { id: 'household-3', side: 'Both', name: 'University friends', category: 'University friends', phone: '', priority: 'Should invite', invitation: 'Not sent', remarks: 'Group invitation.', updated: Date.now(), members: [{ name: 'Kavindu Silva', type: 'Adult', relation: 'Friend', rsvp: 'Confirmed', alcohol: 'Yes' }, { name: 'Sasha Wijesinghe', type: 'Adult', relation: 'Friend', rsvp: 'Pending', alcohol: 'Unknown' }] },
 ];
 
-function getGuestData() {
-  try { return JSON.parse(localStorage.getItem(guestStorageKey)) || guestSeeds; } catch { return guestSeeds; }
+function getGuestData() { return cloudGuests; }
+
+async function ensureWedding() {
+  if (!supabase || !state.user?.id) return null;
+  if (weddingId) return weddingId;
+  const existing = await supabase.from('weddings').select('id').eq('owner_id', state.user.id).limit(1).maybeSingle();
+  if (existing.error) throw existing.error;
+  if (existing.data?.id) { weddingId = existing.data.id; return weddingId; }
+  const created = await supabase.from('weddings').insert({ owner_id: state.user.id, partner_one: 'Amelia', partner_two: 'James', wedding_date: '2025-10-18', budget: 12450 }).select('id').single();
+  if (created.error) throw created.error;
+  weddingId = created.data.id;
+  return weddingId;
 }
 
-function saveGuestData(guests) { localStorage.setItem(guestStorageKey, JSON.stringify(guests)); }
+async function loadGuestData() {
+  if (!supabase || !state.user?.id) { cloudGuests = []; return; }
+  try {
+    const id = await ensureWedding();
+    const result = await supabase.from('guest_households').select('*, members:guest_members(*)').eq('wedding_id', id).order('created_at', { ascending: true });
+    if (result.error) throw result.error;
+    cloudGuests = (result.data || []).map((guest) => ({ ...guest, members: (guest.members || []).sort((a, b) => new Date(a.created_at) - new Date(b.created_at)) }));
+    if (!cloudGuests.length) {
+      for (const seed of guestSeeds) await persistGuestHousehold(seed, false);
+      const seeded = await supabase.from('guest_households').select('*, members:guest_members(*)').eq('wedding_id', id).order('created_at', { ascending: true });
+      if (seeded.error) throw seeded.error;
+      cloudGuests = seeded.data || [];
+    }
+    guestDataStatus = 'Synced with Supabase';
+  } catch (error) {
+    console.error(error);
+    cloudGuests = [];
+    guestDataStatus = `Supabase sync error: ${error.message}`;
+  }
+}
+
+async function persistGuestHousehold(guest, refresh = true) {
+  const id = await ensureWedding();
+  const household = { wedding_id: id, side: guest.side, name: guest.name, category: guest.category, phone: guest.phone, priority: guest.priority, invitation: guest.invitation, remarks: guest.remarks };
+  let saved;
+  if (guest.id && !String(guest.id).startsWith('household-')) saved = await supabase.from('guest_households').update(household).eq('id', guest.id).select('id').single();
+  else saved = await supabase.from('guest_households').insert(household).select('id').single();
+  if (saved.error) throw saved.error;
+  await supabase.from('guest_members').delete().eq('household_id', saved.data.id);
+  const members = (guest.members || []).map((member) => ({ household_id: saved.data.id, name: member.name, type: member.type, relation: member.relation, rsvp: member.rsvp, alcohol: member.type === 'Child' ? 'No' : member.alcohol }));
+  if (members.length) {
+    const inserted = await supabase.from('guest_members').insert(members);
+    if (inserted.error) throw inserted.error;
+  }
+  if (refresh) await loadGuestData();
+}
+
+async function deleteGuestHousehold(id) {
+  const result = await supabase.from('guest_households').delete().eq('id', id);
+  if (result.error) throw result.error;
+  await loadGuestData();
+}
 
 function escapeHtml(value = '') {
   return String(value).replace(/[&<>'"]/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[char]));
@@ -131,7 +184,7 @@ function guestsTemplate() {
   return `<div class="page-wrap guests-page"><section class="page-heading"><div><p class="eyebrow">GUESTS · VERSION 2</p><h1>Everyone who makes<br><em>the day feel like yours.</em></h1><p class="subheading">Track households, RSVPs, meal details, and alcohol preferences together.</p></div><button class="primary-button compact" id="guest-add">+ Add household</button></section>
     <div id="guest-status" class="guest-status" role="status"></div>
     <section class="guest-stats"><div class="guest-stat"><span class="guest-stat-icon blush">♧</span><div><small>Total guests</small><strong>${summary.members.length}</strong><span>${householdCount} households</span></div></div><div class="guest-stat"><span class="guest-stat-icon sage">✓</span><div><small>Confirmed</small><strong>${summary.confirmed}</strong><span>${summary.pending} pending · ${summary.declined} declined</span></div></div><div class="guest-stat"><span class="guest-stat-icon lavender">♡</span><div><small>Alcohol · yes / no / unknown</small><strong>${summary.alcoholYes} / ${summary.alcoholNo} / ${summary.alcoholUnknown}</strong><span>Adults only</span></div></div><div class="guest-stat"><span class="guest-stat-icon peach">◌</span><div><small>Bride / Groom / Both</small><strong>${sideCount}</strong><span>Guests by side</span></div></div></section>
-    <section class="panel guest-panel"><div class="guest-toolbar"><div class="guest-search"><span>⌕</span><input id="guest-search" placeholder="Search names, phone, relationship…"></div><select id="guest-side-filter"><option value="All">All sides</option><option value="Bride">Bride</option><option value="Groom">Groom</option><option value="Both">Both</option></select><select id="guest-rsvp-filter"><option value="All">All RSVP</option><option value="Pending">Pending</option><option value="Confirmed">Confirmed</option><option value="Declined">Declined</option></select><button class="secondary-button" id="guest-export">Export CSV</button></div><div class="guest-list-heading"><div><h3>Households</h3><p id="guest-count">${householdCount} households · ${summary.members.length} people</p></div><span class="guest-sync">Saved on this device</span></div><div id="guest-list"></div></section><section id="guest-editor" class="panel guest-editor hidden"><div class="panel-heading"><div><p class="eyebrow">HOUSEHOLD DETAILS</p><h3 id="guest-form-title">New household</h3><p>Add one person per row. Children are automatically marked alcohol-free.</p></div><button class="icon-button" id="guest-close">×</button></div><form id="guest-form"><div class="guest-form-grid"><label>Side<select id="guest-side"><option>Bride</option><option>Groom</option><option>Both</option></select></label><label>Household / representative<input id="guest-name" maxlength="150" required></label><label>Category<select id="guest-category"><option>Family - Father's side</option><option>Family - Mother's side</option><option>School friends</option><option>University friends</option><option>Work colleagues</option><option>Neighbours</option><option>Family friends</option><option>Other</option></select></label><label>Phone<input id="guest-phone" type="tel"></label><label>Priority<select id="guest-priority"><option>Must invite</option><option>Should invite</option><option>Optional</option></select></label><label>Invitation<select id="guest-invitation"><option>Not sent</option><option>Sent</option></select></label></div><div class="member-heading"><div><h4>Family members</h4><p>RSVP and alcohol preference are tracked per person.</p></div><button type="button" class="secondary-button" id="guest-add-member">+ Add person</button></div><div id="guest-members"></div><label class="remarks-field">Remarks<textarea id="guest-remarks" placeholder="Notes, meal preferences, accessibility, or follow-ups…"></textarea></label><div class="guest-form-actions"><button class="secondary-button" type="button" id="guest-cancel">Cancel</button><button class="primary-button compact" type="submit">Save household</button></div></form></section></div>`;
+    <section class="panel guest-panel"><div class="guest-toolbar"><div class="guest-search"><span>⌕</span><input id="guest-search" placeholder="Search names, phone, relationship…"></div><select id="guest-side-filter"><option value="All">All sides</option><option value="Bride">Bride</option><option value="Groom">Groom</option><option value="Both">Both</option></select><select id="guest-rsvp-filter"><option value="All">All RSVP</option><option value="Pending">Pending</option><option value="Confirmed">Confirmed</option><option value="Declined">Declined</option></select><button class="secondary-button" id="guest-export">Export CSV</button></div><div class="guest-list-heading"><div><h3>Households</h3><p id="guest-count">${householdCount} households · ${summary.members.length} people</p></div><span class="guest-sync">${escapeHtml(guestDataStatus || 'Syncing with Supabase…')}</span></div><div id="guest-list"></div></section><section id="guest-editor" class="panel guest-editor hidden"><div class="panel-heading"><div><p class="eyebrow">HOUSEHOLD DETAILS</p><h3 id="guest-form-title">New household</h3><p>Add one person per row. Children are automatically marked alcohol-free.</p></div><button class="icon-button" id="guest-close">×</button></div><form id="guest-form"><div class="guest-form-grid"><label>Side<select id="guest-side"><option>Bride</option><option>Groom</option><option>Both</option></select></label><label>Household / representative<input id="guest-name" maxlength="150" required></label><label>Category<select id="guest-category"><option>Family - Father's side</option><option>Family - Mother's side</option><option>School friends</option><option>University friends</option><option>Work colleagues</option><option>Neighbours</option><option>Family friends</option><option>Other</option></select></label><label>Phone<input id="guest-phone" type="tel"></label><label>Priority<select id="guest-priority"><option>Must invite</option><option>Should invite</option><option>Optional</option></select></label><label>Invitation<select id="guest-invitation"><option>Not sent</option><option>Sent</option></select></label></div><div class="member-heading"><div><h4>Family members</h4><p>RSVP and alcohol preference are tracked per person.</p></div><button type="button" class="secondary-button" id="guest-add-member">+ Add person</button></div><div id="guest-members"></div><label class="remarks-field">Remarks<textarea id="guest-remarks" placeholder="Notes, meal preferences, accessibility, or follow-ups…"></textarea></label><div class="guest-form-actions"><button class="secondary-button" type="button" id="guest-cancel">Cancel</button><button class="primary-button compact" type="submit">Save household</button></div></form></section></div>`;
 }
 
 function settingsTemplate(firstName) {
@@ -188,7 +241,7 @@ function renderGuestList() {
   document.querySelector('#guest-count').textContent = `${filtered.length} households · ${filtered.reduce((total, guest) => total + guest.members.length, 0)} people`;
   list.innerHTML = filtered.length ? filtered.map((guest) => { const members = guest.members.map((member) => `<div class="guest-member-chip"><span class="member-avatar">${escapeHtml(member.name.slice(0, 2).toUpperCase())}</span><div><strong>${escapeHtml(member.name)}</strong><small>${escapeHtml(member.type)}${member.relation ? ` · ${escapeHtml(member.relation)}` : ''}</small></div><span class="member-pills"><i class="rsvp-${member.rsvp.toLowerCase()}">${escapeHtml(member.rsvp)}</i><i class="alcohol-${member.alcohol.toLowerCase()}">Alcohol: ${escapeHtml(member.alcohol)}</i></span></div>`).join(''); return `<article class="guest-household"><div class="household-main"><div class="household-icon">${guest.side === 'Bride' ? '♡' : guest.side === 'Groom' ? '♢' : '✦'}</div><div class="household-copy"><div class="household-title"><h3>${escapeHtml(guest.name)}</h3><span class="side-pill">${escapeHtml(guest.side)}</span><span class="invitation-pill ${guest.invitation === 'Sent' ? 'sent' : ''}">${escapeHtml(guest.invitation)}</span></div><p>${escapeHtml(guest.category)}${guest.phone ? ` · ${escapeHtml(guest.phone)}` : ''} · ${guest.members.length} guests</p></div><div class="household-actions"><button class="secondary-button guest-edit" data-id="${guest.id}">Edit</button><button class="icon-button guest-delete" data-id="${guest.id}" aria-label="Remove household">×</button></div></div><div class="guest-member-list">${members}</div>${guest.remarks ? `<p class="household-remarks">${escapeHtml(guest.remarks)}</p>` : ''}</article>`; }).join('') : '<div class="guest-empty"><span>♧</span><h3>No matching households</h3><p>Try a different search or add your first household.</p></div>';
   document.querySelectorAll('.guest-edit').forEach((button) => button.onclick = () => openGuestEditor(guests.find((guest) => guest.id === button.dataset.id)));
-  document.querySelectorAll('.guest-delete').forEach((button) => button.onclick = () => { const guest = guests.find((item) => item.id === button.dataset.id); if (guest && confirm(`Remove ${guest.name}?`)) { saveGuestData(guests.filter((item) => item.id !== guest.id)); render(); } });
+  document.querySelectorAll('.guest-delete').forEach((button) => button.onclick = async () => { const guest = guests.find((item) => item.id === button.dataset.id); if (guest && confirm(`Remove ${guest.name}?`)) { try { await deleteGuestHousehold(guest.id); render(); } catch (error) { guestDataStatus = `Supabase sync error: ${error.message}`; render(); } } });
 }
 
 function exportGuests() {
@@ -208,7 +261,7 @@ function bindEvents() {
   document.querySelector('#guest-side-filter')?.addEventListener('change', renderGuestList);
   document.querySelector('#guest-rsvp-filter')?.addEventListener('change', renderGuestList);
   document.querySelector('#guest-export')?.addEventListener('click', exportGuests);
-  document.querySelector('#guest-form')?.addEventListener('submit', (event) => { event.preventDefault(); const guest = readGuestForm(); const guests = getGuestData(); const duplicate = guests.find((item) => item.id !== guest.id && item.name.toLowerCase() === guest.name.toLowerCase()); if (duplicate && !confirm(`Possible duplicate household: ${duplicate.name}. Save anyway?`)) return; saveGuestData(guest.id && guests.some((item) => item.id === guest.id) ? guests.map((item) => item.id === guest.id ? guest : item) : [guest, ...guests]); document.querySelector('#guest-editor').classList.add('hidden'); render(); });
+  document.querySelector('#guest-form')?.addEventListener('submit', async (event) => { event.preventDefault(); const guest = readGuestForm(); const guests = getGuestData(); const duplicate = guests.find((item) => item.id !== guest.id && item.name.toLowerCase() === guest.name.toLowerCase()); if (duplicate && !confirm(`Possible duplicate household: ${duplicate.name}. Save anyway?`)) return; const formButton = event.currentTarget.querySelector('button[type="submit"]'); formButton.disabled = true; formButton.textContent = 'Saving…'; try { await persistGuestHousehold(guest); document.querySelector('#guest-editor').classList.add('hidden'); render(); } catch (error) { guestDataStatus = `Supabase sync error: ${error.message}`; render(); } });
   if (state.page === 'guests') renderGuestList();
   document.querySelector('#sign-out')?.addEventListener('click', async () => { if (supabase) await supabase.auth.signOut(); state.session = null; state.user = null; render(); });
   document.querySelector('#toggle-password')?.addEventListener('click', (e) => { const input = document.querySelector('#password'); input.type = input.type === 'password' ? 'text' : 'password'; e.currentTarget.textContent = input.type === 'password' ? 'Show' : 'Hide'; });
@@ -228,15 +281,16 @@ async function handleLogin(e) {
   }
   const { data, error } = await supabase.auth.signInWithPassword({ email, password });
   if (error) { message.textContent = error.message; return; }
-  state.session = data.session; state.user = data.user; render();
+  state.session = data.session; state.user = data.user; await loadGuestData(); render();
 }
 
 async function init() {
   if (supabase) {
     const { data } = await supabase.auth.getSession();
     state.session = data.session; state.user = data.session?.user || null;
-    supabase.auth.onAuthStateChange((_event, session) => { state.session = session; state.user = session?.user || null; state.loading = false; render(); });
+    supabase.auth.onAuthStateChange(async (_event, session) => { state.session = session; state.user = session?.user || null; weddingId = null; if (session) await loadGuestData(); state.loading = false; render(); });
   }
+  if (state.session) await loadGuestData();
   state.loading = false; render();
 }
 
