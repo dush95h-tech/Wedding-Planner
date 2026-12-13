@@ -22,7 +22,7 @@ const demoData = {
   complete: 11,
 };
 
-let state = { session: null, page: 'overview', user: null, loading: true };
+let state = { session: null, page: 'overview', user: null, wedding: null, profile: null, settingsSection: 'profile', loading: true };
 const app = document.querySelector('#app');
 let cloudGuests = [];
 let guestDataStatus = '';
@@ -39,14 +39,48 @@ function getGuestData() { return cloudGuests; }
 async function ensureWedding() {
   if (!supabase || !state.user?.id) return null;
   if (weddingId) return weddingId;
-  const existing = await supabase.from('weddings').select('id').eq('owner_id', state.user.id).limit(1).maybeSingle();
+  const existing = await supabase.from('weddings').select('*').eq('owner_id', state.user.id).limit(1).maybeSingle();
   if (existing.error) throw existing.error;
-  if (existing.data?.id) { weddingWasCreated = false; weddingId = existing.data.id; return weddingId; }
+  if (existing.data?.id) { weddingWasCreated = false; state.wedding = existing.data; weddingId = existing.data.id; return weddingId; }
   const created = await supabase.from('weddings').insert({ owner_id: state.user.id, partner_one: 'Amelia', partner_two: 'James', wedding_date: '2025-10-18', budget: 12450 }).select('id').single();
   if (created.error) throw created.error;
   weddingWasCreated = true;
+  state.wedding = created.data;
   weddingId = created.data.id;
   return weddingId;
+}
+
+async function loadWorkspaceData() {
+  if (!supabase || !state.user?.id) return;
+  try {
+    await ensureWedding();
+    const profile = await supabase.from('profiles').select('*').eq('id', state.user.id).maybeSingle();
+    if (profile.error) throw profile.error;
+    state.profile = profile.data || { id: state.user.id, display_name: state.user.email?.split('@')[0] || '' };
+  } catch (error) {
+    console.error(error);
+  }
+}
+
+function weddingDetails() {
+  return state.wedding || { partner_one: 'Amelia', partner_two: 'James', wedding_date: '2025-10-18', budget: 12450 };
+}
+
+function formatWeddingDate(value) {
+  if (!value) return 'Choose your date';
+  return new Intl.DateTimeFormat('en-US', { month: 'long', day: 'numeric', year: 'numeric' }).format(new Date(`${value}T00:00:00`));
+}
+
+async function saveWorkspaceProfile(displayName) {
+  const result = await supabase.from('profiles').upsert({ id: state.user.id, display_name: displayName }, { onConflict: 'id' });
+  if (result.error) throw result.error;
+  state.profile = { ...(state.profile || {}), id: state.user.id, display_name: displayName };
+}
+
+async function saveWeddingDetails(details) {
+  const result = await supabase.from('weddings').update(details).eq('id', weddingId).select('*').single();
+  if (result.error) throw result.error;
+  state.wedding = result.data;
 }
 
 async function loadGuestData() {
@@ -152,13 +186,16 @@ function loginTemplate() {
 }
 
 function dashboardTemplate() {
-  const firstName = state.user?.email?.split('@')[0] || 'there';
+  const firstName = state.profile?.display_name || state.user?.email?.split('@')[0] || 'there';
+  const wedding = weddingDetails();
+  const partnerOne = wedding.partner_one || 'Amelia';
+  const partnerTwo = wedding.partner_two || 'James';
   const active = state.page;
   return `
     <div class="app-shell">
       <aside class="sidebar">
         <div class="brand-lockup sidebar-brand">${icon('flower')}<span>everly</span></div>
-        <div class="wedding-switcher"><div class="avatar avatar-small">A&amp;J</div><div><strong>Amelia &amp; James</strong><small>October 18, 2025</small></div>${icon('chevron')}</div>
+        <div class="wedding-switcher"><div class="avatar avatar-small">${escapeHtml(`${partnerOne[0] || 'A'}${partnerTwo[0] || 'J'}`)}</div><div><strong>${escapeHtml(partnerOne)} &amp; ${escapeHtml(partnerTwo)}</strong><small>${escapeHtml(formatWeddingDate(wedding.wedding_date))}</small></div>${icon('chevron')}</div>
         <nav class="main-nav"><p class="nav-label">WORKSPACE</p>${navItems.map(([id, label, glyph]) => `<button class="nav-item ${active === id ? 'active' : ''}" data-page="${id}"><span class="nav-glyph">${glyph}</span>${label}</button>`).join('')}</nav>
         <div class="sidebar-bottom"><button class="nav-item ${active === 'settings' ? 'active' : ''}" data-page="settings"><span class="nav-glyph">⚙</span>Settings</button><button class="nav-item" id="sign-out"><span class="nav-glyph">↪</span>Sign out</button><div class="profile-chip"><div class="avatar">${firstName.slice(0, 2).toUpperCase()}</div><div><strong>${firstName}</strong><small>Administrator</small></div><span class="more">•••</span></div></div>
       </aside>
@@ -170,9 +207,9 @@ function pageTemplate(page, firstName) {
   if (page === 'settings') return settingsTemplate(firstName);
   if (page === 'guests') return guestsTemplate();
   if (page !== 'overview') return placeholderTemplate(page);
-  const progress = Math.round((demoData.complete / demoData.tasks) * 100);
-  return `<div class="page-wrap"><section class="page-heading"><div><p class="eyebrow">MONDAY, JUNE 23, 2025</p><h1>Good morning, ${firstName} <span class="wave">✦</span></h1><p class="subheading">Here’s what’s happening with your wedding.</p></div><button class="primary-button compact">+ Add a task</button></section>
-    <section class="hero-banner"><div><p class="eyebrow">YOUR BIG DAY</p><h2>Amelia <span>&amp;</span> James</h2><p>Saturday, October 18, 2025 <span class="dot-separator">·</span> 117 days to go</p></div><div class="date-badge"><strong>18</strong><span>OCT<br>2025</span></div><div class="banner-sparkle">✧</div></section>
+  const wedding = weddingDetails(); const progress = Math.round((demoData.complete / demoData.tasks) * 100); const partnerOne = wedding.partner_one || 'Amelia'; const partnerTwo = wedding.partner_two || 'James'; const weddingDate = formatWeddingDate(wedding.wedding_date);
+  return `<div class="page-wrap"><section class="page-heading"><div><p class="eyebrow">${escapeHtml(weddingDate.toUpperCase())}</p><h1>Good morning, ${escapeHtml(firstName)} <span class="wave">✦</span></h1><p class="subheading">Here’s what’s happening with your wedding.</p></div><button class="primary-button compact" data-page="settings">Edit wedding details</button></section>
+    <section class="hero-banner"><div><p class="eyebrow">YOUR BIG DAY</p><h2>${escapeHtml(partnerOne)} <span>&amp;</span> ${escapeHtml(partnerTwo)}</h2><p>${escapeHtml(weddingDate)} <span class="dot-separator">·</span> Your day, your way</p></div><div class="date-badge"><strong>${wedding.wedding_date ? new Date(`${wedding.wedding_date}T00:00:00`).getDate() : '—'}</strong><span>${wedding.wedding_date ? new Intl.DateTimeFormat('en-US', { month: 'short', year: 'numeric' }).format(new Date(`${wedding.wedding_date}T00:00:00`)).toUpperCase().replace(' ', '<br>') : 'DATE'}</span></div><div class="banner-sparkle">✧</div></section>
     <div class="section-row"><h3>At a glance</h3><button class="link-button">View report ${icon('arrow')}</button></div>
     <section class="stats-grid"><div class="stat-card"><div class="stat-icon blush">♧</div><div><p>Guest list</p><h3>${demoData.guests} <small>guests</small></h3><span class="positive">↑ 8 this week</span></div></div><div class="stat-card"><div class="stat-icon lavender">◈</div><div><p>Budget remaining</p><h3>${money(demoData.budget - demoData.spent)}</h3><span class="muted">of ${money(demoData.budget)}</span></div></div><div class="stat-card"><div class="stat-icon peach">✓</div><div><p>Planning progress</p><h3>${progress}<small>%</small></h3><div class="progress"><span style="width:${progress}%"></span></div></div></div></section>
     <div class="dashboard-columns"><section class="panel"><div class="panel-heading"><div><h3>Next up</h3><p>Your upcoming planning tasks</p></div><button class="more-button">•••</button></div><div class="task-list"><div class="task"><span class="task-check"></span><div><strong>Finalize floral arrangements</strong><small>Due tomorrow · Vendors</small></div><span class="priority high">High</span></div><div class="task"><span class="task-check done">✓</span><div><strong class="done-text">Send invitations to print</strong><small>Completed today · Guests</small></div></div><div class="task"><span class="task-check"></span><div><strong>Schedule venue walkthrough</strong><small>Due Jun 28 · Venue</small></div><span class="priority medium">Medium</span></div></div><button class="panel-link">View all tasks ${icon('arrow')}</button></section><section class="panel countdown-panel"><div class="panel-heading"><div><h3>Countdown</h3><p>Until you say “I do”</p></div><span class="heart">♡</span></div><div class="countdown"><div><strong>117</strong><span>days</span></div><div><strong>08</strong><span>hours</span></div><div><strong>42</strong><span>minutes</span></div></div><div class="mini-calendar"><span>JUN</span><strong>23</strong><p>Monday · A beautiful day to plan.</p></div></section></div></div>`;
@@ -190,7 +227,8 @@ function guestsTemplate() {
 }
 
 function settingsTemplate(firstName) {
-  return `<div class="page-wrap"><section class="page-heading"><div><p class="eyebrow">WORKSPACE</p><h1>Settings</h1><p class="subheading">Make Everly feel like yours.</p></div></section><div class="settings-layout"><div class="settings-nav"><button class="selected">Profile</button><button>Wedding details</button><button>Notifications</button><button>Security</button></div><section class="panel settings-panel"><div class="panel-heading"><div><h3>Admin profile</h3><p>Manage the details for your workspace account.</p></div></div><div class="profile-preview"><div class="avatar large">${firstName.slice(0, 2).toUpperCase()}</div><div><strong>${firstName}</strong><p>${state.user?.email || 'admin@example.com'}</p></div><button class="secondary-button">Change photo</button></div><div class="settings-form"><label>Display name<input value="${firstName}" /></label><label>Email address<input value="${state.user?.email || ''}" readonly /></label></div><div class="settings-actions"><button class="secondary-button">Cancel</button><button class="primary-button compact">Save changes</button></div></section></div></div>`;
+  const wedding = weddingDetails(); const profile = state.profile || {}; const isWedding = state.settingsSection === 'wedding';
+  return `<div class="page-wrap"><section class="page-heading"><div><p class="eyebrow">WORKSPACE</p><h1>Settings</h1><p class="subheading">Make Everly feel like yours.</p></div></section><div class="settings-layout"><div class="settings-nav"><button class="${!isWedding ? 'selected' : ''}" data-settings-section="profile">Profile</button><button class="${isWedding ? 'selected' : ''}" data-settings-section="wedding">Wedding details</button><button>Notifications</button><button>Security</button></div><section class="panel settings-panel">${isWedding ? `<div class="panel-heading"><div><h3>Wedding details</h3><p>Update the names, date, and budget for your wedding workspace.</p></div></div><form id="wedding-details-form"><div class="settings-form"><label>Partner one<input id="wedding-partner-one" value="${escapeHtml(wedding.partner_one || '')}" required /></label><label>Partner two<input id="wedding-partner-two" value="${escapeHtml(wedding.partner_two || '')}" required /></label><label>Wedding date<input id="wedding-date" type="date" value="${escapeHtml(wedding.wedding_date || '')}" required /></label><label>Total budget<input id="wedding-budget" type="number" min="0" step="0.01" value="${Number(wedding.budget || 0)}" required /></label></div><div class="settings-actions"><span id="settings-message" class="form-message"></span><button class="primary-button compact" type="submit">Save wedding details</button></div></form>` : `<div class="panel-heading"><div><h3>Admin profile</h3><p>Manage the details for your workspace account.</p></div></div><div class="profile-preview"><div class="avatar large">${escapeHtml((profile.display_name || firstName).slice(0, 2).toUpperCase())}</div><div><strong>${escapeHtml(profile.display_name || firstName)}</strong><p>${escapeHtml(state.user?.email || 'admin@example.com')}</p></div></div><form id="profile-form"><div class="settings-form"><label>Display name<input id="profile-display-name" value="${escapeHtml(profile.display_name || firstName)}" required /></label><label>Email address<input value="${escapeHtml(state.user?.email || '')}" readonly /></label></div><div class="settings-actions"><span id="settings-message" class="form-message"></span><button class="primary-button compact" type="submit">Save profile</button></div></form>`}</section></div></div>`;
 }
 
 function placeholderTemplate(page) {
@@ -255,6 +293,9 @@ function exportGuests() {
 
 function bindEvents() {
   document.querySelectorAll('[data-page]').forEach((button) => button.addEventListener('click', () => { state.page = button.dataset.page; render(); }));
+  document.querySelectorAll('[data-settings-section]').forEach((button) => button.addEventListener('click', () => { state.settingsSection = button.dataset.settingsSection; render(); }));
+  document.querySelector('#profile-form')?.addEventListener('submit', async (event) => { event.preventDefault(); const button = event.currentTarget.querySelector('button[type="submit"]'); const message = document.querySelector('#settings-message'); button.disabled = true; button.textContent = 'Saving…'; try { await saveWorkspaceProfile(document.querySelector('#profile-display-name').value.trim()); message.textContent = 'Saved to Supabase'; render(); } catch (error) { message.textContent = error.message; button.disabled = false; button.textContent = 'Save profile'; } });
+  document.querySelector('#wedding-details-form')?.addEventListener('submit', async (event) => { event.preventDefault(); const button = event.currentTarget.querySelector('button[type="submit"]'); const message = document.querySelector('#settings-message'); button.disabled = true; button.textContent = 'Saving…'; try { await saveWeddingDetails({ partner_one: document.querySelector('#wedding-partner-one').value.trim(), partner_two: document.querySelector('#wedding-partner-two').value.trim(), wedding_date: document.querySelector('#wedding-date').value, budget: Number(document.querySelector('#wedding-budget').value || 0) }); message.textContent = 'Saved to Supabase'; render(); } catch (error) { message.textContent = error.message; button.disabled = false; button.textContent = 'Save wedding details'; } });
   document.querySelector('#guest-add')?.addEventListener('click', () => openGuestEditor());
   document.querySelector('#guest-close')?.addEventListener('click', () => document.querySelector('#guest-editor').classList.add('hidden'));
   document.querySelector('#guest-cancel')?.addEventListener('click', () => document.querySelector('#guest-editor').classList.add('hidden'));
@@ -290,9 +331,9 @@ async function init() {
   if (supabase) {
     const { data } = await supabase.auth.getSession();
     state.session = data.session; state.user = data.session?.user || null;
-    supabase.auth.onAuthStateChange(async (_event, session) => { state.session = session; state.user = session?.user || null; weddingId = null; if (session) await loadGuestData(); state.loading = false; render(); });
+    supabase.auth.onAuthStateChange(async (_event, session) => { state.session = session; state.user = session?.user || null; state.wedding = null; state.profile = null; weddingId = null; weddingWasCreated = false; if (session) { await loadWorkspaceData(); await loadGuestData(); } state.loading = false; render(); });
   }
-  if (state.session) await loadGuestData();
+  if (state.session) { await loadWorkspaceData(); await loadGuestData(); }
   state.loading = false; render();
 }
 
