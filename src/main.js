@@ -24,6 +24,28 @@ const demoData = {
 
 let state = { session: null, page: 'overview', user: null, loading: true };
 const app = document.querySelector('#app');
+const guestStorageKey = 'everly-guest-list-v2';
+const guestSeeds = [
+  { id: 'household-1', side: 'Bride', name: 'The Fernando family', category: "Family - Mother's side", phone: '+94 77 123 4567', priority: 'Must invite', invitation: 'Not sent', remarks: 'Confirm children’s meal preferences.', updated: Date.now(), members: [{ name: 'Nimal Fernando', type: 'Adult', relation: 'Uncle', rsvp: 'Confirmed', alcohol: 'Yes' }, { name: 'Shanthi Fernando', type: 'Adult', relation: 'Aunt', rsvp: 'Confirmed', alcohol: 'No' }, { name: 'Maya Fernando', type: 'Child', relation: 'Daughter', rsvp: 'Pending', alcohol: 'No' }] },
+  { id: 'household-2', side: 'Groom', name: 'The Perera family', category: "Family - Father's side", phone: '+94 71 555 0198', priority: 'Must invite', invitation: 'Sent', remarks: '', updated: Date.now(), members: [{ name: 'Dinesh Perera', type: 'Adult', relation: 'Brother', rsvp: 'Confirmed', alcohol: 'Yes' }, { name: 'Anu Perera', type: 'Adult', relation: 'Sister-in-law', rsvp: 'Pending', alcohol: 'Unknown' }] },
+  { id: 'household-3', side: 'Both', name: 'University friends', category: 'University friends', phone: '', priority: 'Should invite', invitation: 'Not sent', remarks: 'Group invitation.', updated: Date.now(), members: [{ name: 'Kavindu Silva', type: 'Adult', relation: 'Friend', rsvp: 'Confirmed', alcohol: 'Yes' }, { name: 'Sasha Wijesinghe', type: 'Adult', relation: 'Friend', rsvp: 'Pending', alcohol: 'Unknown' }] },
+];
+
+function getGuestData() {
+  try { return JSON.parse(localStorage.getItem(guestStorageKey)) || guestSeeds; } catch { return guestSeeds; }
+}
+
+function saveGuestData(guests) { localStorage.setItem(guestStorageKey, JSON.stringify(guests)); }
+
+function escapeHtml(value = '') {
+  return String(value).replace(/[&<>'"]/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[char]));
+}
+
+function guestSummary(guests) {
+  const members = guests.flatMap((guest) => guest.members);
+  const adults = members.filter((member) => member.type === 'Adult');
+  return { members, adults, children: members.length - adults.length, confirmed: members.filter((member) => member.rsvp === 'Confirmed').length, pending: members.filter((member) => member.rsvp === 'Pending').length, declined: members.filter((member) => member.rsvp === 'Declined').length, alcoholYes: adults.filter((member) => member.alcohol === 'Yes').length, alcoholNo: adults.filter((member) => member.alcohol === 'No').length, alcoholUnknown: adults.filter((member) => member.alcohol === 'Unknown').length };
+}
 
 function icon(name) {
   const icons = {
@@ -91,6 +113,7 @@ function dashboardTemplate() {
 
 function pageTemplate(page, firstName) {
   if (page === 'settings') return settingsTemplate(firstName);
+  if (page === 'guests') return guestsTemplate();
   if (page !== 'overview') return placeholderTemplate(page);
   const progress = Math.round((demoData.complete / demoData.tasks) * 100);
   return `<div class="page-wrap"><section class="page-heading"><div><p class="eyebrow">MONDAY, JUNE 23, 2025</p><h1>Good morning, ${firstName} <span class="wave">✦</span></h1><p class="subheading">Here’s what’s happening with your wedding.</p></div><button class="primary-button compact">+ Add a task</button></section>
@@ -98,6 +121,17 @@ function pageTemplate(page, firstName) {
     <div class="section-row"><h3>At a glance</h3><button class="link-button">View report ${icon('arrow')}</button></div>
     <section class="stats-grid"><div class="stat-card"><div class="stat-icon blush">♧</div><div><p>Guest list</p><h3>${demoData.guests} <small>guests</small></h3><span class="positive">↑ 8 this week</span></div></div><div class="stat-card"><div class="stat-icon lavender">◈</div><div><p>Budget remaining</p><h3>${money(demoData.budget - demoData.spent)}</h3><span class="muted">of ${money(demoData.budget)}</span></div></div><div class="stat-card"><div class="stat-icon peach">✓</div><div><p>Planning progress</p><h3>${progress}<small>%</small></h3><div class="progress"><span style="width:${progress}%"></span></div></div></div></section>
     <div class="dashboard-columns"><section class="panel"><div class="panel-heading"><div><h3>Next up</h3><p>Your upcoming planning tasks</p></div><button class="more-button">•••</button></div><div class="task-list"><div class="task"><span class="task-check"></span><div><strong>Finalize floral arrangements</strong><small>Due tomorrow · Vendors</small></div><span class="priority high">High</span></div><div class="task"><span class="task-check done">✓</span><div><strong class="done-text">Send invitations to print</strong><small>Completed today · Guests</small></div></div><div class="task"><span class="task-check"></span><div><strong>Schedule venue walkthrough</strong><small>Due Jun 28 · Venue</small></div><span class="priority medium">Medium</span></div></div><button class="panel-link">View all tasks ${icon('arrow')}</button></section><section class="panel countdown-panel"><div class="panel-heading"><div><h3>Countdown</h3><p>Until you say “I do”</p></div><span class="heart">♡</span></div><div class="countdown"><div><strong>117</strong><span>days</span></div><div><strong>08</strong><span>hours</span></div><div><strong>42</strong><span>minutes</span></div></div><div class="mini-calendar"><span>JUN</span><strong>23</strong><p>Monday · A beautiful day to plan.</p></div></section></div></div>`;
+}
+
+function guestsTemplate() {
+  const guests = getGuestData();
+  const summary = guestSummary(guests);
+  const householdCount = guests.length;
+  const sideCount = ['Bride', 'Groom', 'Both'].map((side) => guests.filter((guest) => guest.side === side).reduce((total, guest) => total + guest.members.length, 0)).join(' / ');
+  return `<div class="page-wrap guests-page"><section class="page-heading"><div><p class="eyebrow">GUESTS · VERSION 2</p><h1>Everyone who makes<br><em>the day feel like yours.</em></h1><p class="subheading">Track households, RSVPs, meal details, and alcohol preferences together.</p></div><button class="primary-button compact" id="guest-add">+ Add household</button></section>
+    <div id="guest-status" class="guest-status" role="status"></div>
+    <section class="guest-stats"><div class="guest-stat"><span class="guest-stat-icon blush">♧</span><div><small>Total guests</small><strong>${summary.members.length}</strong><span>${householdCount} households</span></div></div><div class="guest-stat"><span class="guest-stat-icon sage">✓</span><div><small>Confirmed</small><strong>${summary.confirmed}</strong><span>${summary.pending} pending · ${summary.declined} declined</span></div></div><div class="guest-stat"><span class="guest-stat-icon lavender">♡</span><div><small>Alcohol · yes / no / unknown</small><strong>${summary.alcoholYes} / ${summary.alcoholNo} / ${summary.alcoholUnknown}</strong><span>Adults only</span></div></div><div class="guest-stat"><span class="guest-stat-icon peach">◌</span><div><small>Bride / Groom / Both</small><strong>${sideCount}</strong><span>Guests by side</span></div></div></section>
+    <section class="panel guest-panel"><div class="guest-toolbar"><div class="guest-search"><span>⌕</span><input id="guest-search" placeholder="Search names, phone, relationship…"></div><select id="guest-side-filter"><option value="All">All sides</option><option value="Bride">Bride</option><option value="Groom">Groom</option><option value="Both">Both</option></select><select id="guest-rsvp-filter"><option value="All">All RSVP</option><option value="Pending">Pending</option><option value="Confirmed">Confirmed</option><option value="Declined">Declined</option></select><button class="secondary-button" id="guest-export">Export CSV</button></div><div class="guest-list-heading"><div><h3>Households</h3><p id="guest-count">${householdCount} households · ${summary.members.length} people</p></div><span class="guest-sync">Saved on this device</span></div><div id="guest-list"></div></section><section id="guest-editor" class="panel guest-editor hidden"><div class="panel-heading"><div><p class="eyebrow">HOUSEHOLD DETAILS</p><h3 id="guest-form-title">New household</h3><p>Add one person per row. Children are automatically marked alcohol-free.</p></div><button class="icon-button" id="guest-close">×</button></div><form id="guest-form"><div class="guest-form-grid"><label>Side<select id="guest-side"><option>Bride</option><option>Groom</option><option>Both</option></select></label><label>Household / representative<input id="guest-name" maxlength="150" required></label><label>Category<select id="guest-category"><option>Family - Father's side</option><option>Family - Mother's side</option><option>School friends</option><option>University friends</option><option>Work colleagues</option><option>Neighbours</option><option>Family friends</option><option>Other</option></select></label><label>Phone<input id="guest-phone" type="tel"></label><label>Priority<select id="guest-priority"><option>Must invite</option><option>Should invite</option><option>Optional</option></select></label><label>Invitation<select id="guest-invitation"><option>Not sent</option><option>Sent</option></select></label></div><div class="member-heading"><div><h4>Family members</h4><p>RSVP and alcohol preference are tracked per person.</p></div><button type="button" class="secondary-button" id="guest-add-member">+ Add person</button></div><div id="guest-members"></div><label class="remarks-field">Remarks<textarea id="guest-remarks" placeholder="Notes, meal preferences, accessibility, or follow-ups…"></textarea></label><div class="guest-form-actions"><button class="secondary-button" type="button" id="guest-cancel">Cancel</button><button class="primary-button compact" type="submit">Save household</button></div></form></section></div>`;
 }
 
 function settingsTemplate(firstName) {
@@ -110,8 +144,72 @@ function placeholderTemplate(page) {
   return `<div class="page-wrap empty-page"><div class="empty-icon">✦</div><p class="eyebrow">COMING TOGETHER</p><h1>${title}</h1><p class="subheading">${copy}</p><button class="primary-button compact">+ Add your first ${page === 'checklist' ? 'task' : page.slice(0, -1)}</button></div>`;
 }
 
+function memberRow(member = { name: '', type: 'Adult', relation: '', rsvp: 'Pending', alcohol: 'Unknown' }) {
+  return `<div class="guest-member-row"><label>Name<input data-member="name" value="${escapeHtml(member.name)}" required placeholder="Full name"></label><label>Age group<select data-member="type"><option ${member.type === 'Adult' ? 'selected' : ''}>Adult</option><option ${member.type === 'Child' ? 'selected' : ''}>Child</option></select></label><label>Relationship<input data-member="relation" value="${escapeHtml(member.relation)}" placeholder="e.g. Aunt"></label><label>RSVP<select data-member="rsvp"><option ${member.rsvp === 'Pending' ? 'selected' : ''}>Pending</option><option ${member.rsvp === 'Confirmed' ? 'selected' : ''}>Confirmed</option><option ${member.rsvp === 'Declined' ? 'selected' : ''}>Declined</option></select></label><label>Alcohol<select data-member="alcohol" ${member.type === 'Child' ? 'disabled' : ''}><option ${member.alcohol === 'Unknown' ? 'selected' : ''}>Unknown</option><option ${member.alcohol === 'Yes' ? 'selected' : ''}>Yes</option><option ${member.alcohol === 'No' || member.type === 'Child' ? 'selected' : ''}>No</option></select></label><button type="button" class="remove-member" aria-label="Remove person">×</button></div>`;
+}
+
+function openGuestEditor(guest = null) {
+  const editor = document.querySelector('#guest-editor');
+  if (!editor) return;
+  editor.dataset.editing = guest?.id || '';
+  document.querySelector('#guest-form-title').textContent = guest ? 'Edit household' : 'New household';
+  document.querySelector('#guest-side').value = guest?.side || 'Bride';
+  document.querySelector('#guest-name').value = guest?.name || '';
+  document.querySelector('#guest-category').value = guest?.category || "Family - Father's side";
+  document.querySelector('#guest-phone').value = guest?.phone || '';
+  document.querySelector('#guest-priority').value = guest?.priority || 'Must invite';
+  document.querySelector('#guest-invitation').value = guest?.invitation || 'Not sent';
+  document.querySelector('#guest-remarks').value = guest?.remarks || '';
+  document.querySelector('#guest-members').innerHTML = (guest?.members?.length ? guest.members : [{ name: '', type: 'Adult', relation: '', rsvp: 'Pending', alcohol: 'Unknown' }]).map(memberRow).join('');
+  editor.classList.remove('hidden');
+  editor.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  bindMemberRows();
+}
+
+function bindMemberRows() {
+  document.querySelectorAll('.guest-member-row').forEach((row) => {
+    row.querySelector('.remove-member').onclick = () => { if (document.querySelectorAll('.guest-member-row').length > 1) row.remove(); };
+    row.querySelector('[data-member="type"]').onchange = (event) => { const alcohol = row.querySelector('[data-member="alcohol"]'); alcohol.disabled = event.target.value === 'Child'; if (alcohol.disabled) alcohol.value = 'No'; };
+  });
+}
+
+function readGuestForm() {
+  return { id: document.querySelector('#guest-editor').dataset.editing || `household-${Date.now()}`, side: document.querySelector('#guest-side').value, name: document.querySelector('#guest-name').value.trim(), category: document.querySelector('#guest-category').value, phone: document.querySelector('#guest-phone').value.trim(), priority: document.querySelector('#guest-priority').value, invitation: document.querySelector('#guest-invitation').value, remarks: document.querySelector('#guest-remarks').value.trim(), updated: Date.now(), members: [...document.querySelectorAll('.guest-member-row')].map((row) => ({ name: row.querySelector('[data-member="name"]').value.trim(), type: row.querySelector('[data-member="type"]').value, relation: row.querySelector('[data-member="relation"]').value.trim(), rsvp: row.querySelector('[data-member="rsvp"]').value, alcohol: row.querySelector('[data-member="alcohol"]').value })) };
+}
+
+function renderGuestList() {
+  const guests = getGuestData();
+  const query = (document.querySelector('#guest-search')?.value || '').toLowerCase();
+  const side = document.querySelector('#guest-side-filter')?.value || 'All';
+  const rsvp = document.querySelector('#guest-rsvp-filter')?.value || 'All';
+  const filtered = guests.filter((guest) => (side === 'All' || guest.side === side) && (rsvp === 'All' || guest.members.some((member) => member.rsvp === rsvp)) && [guest.name, guest.phone, guest.category, ...guest.members.map((member) => `${member.name} ${member.relation}`)].join(' ').toLowerCase().includes(query));
+  const list = document.querySelector('#guest-list');
+  if (!list) return;
+  document.querySelector('#guest-count').textContent = `${filtered.length} households · ${filtered.reduce((total, guest) => total + guest.members.length, 0)} people`;
+  list.innerHTML = filtered.length ? filtered.map((guest) => { const members = guest.members.map((member) => `<div class="guest-member-chip"><span class="member-avatar">${escapeHtml(member.name.slice(0, 2).toUpperCase())}</span><div><strong>${escapeHtml(member.name)}</strong><small>${escapeHtml(member.type)}${member.relation ? ` · ${escapeHtml(member.relation)}` : ''}</small></div><span class="member-pills"><i class="rsvp-${member.rsvp.toLowerCase()}">${escapeHtml(member.rsvp)}</i><i class="alcohol-${member.alcohol.toLowerCase()}">Alcohol: ${escapeHtml(member.alcohol)}</i></span></div>`).join(''); return `<article class="guest-household"><div class="household-main"><div class="household-icon">${guest.side === 'Bride' ? '♡' : guest.side === 'Groom' ? '♢' : '✦'}</div><div class="household-copy"><div class="household-title"><h3>${escapeHtml(guest.name)}</h3><span class="side-pill">${escapeHtml(guest.side)}</span><span class="invitation-pill ${guest.invitation === 'Sent' ? 'sent' : ''}">${escapeHtml(guest.invitation)}</span></div><p>${escapeHtml(guest.category)}${guest.phone ? ` · ${escapeHtml(guest.phone)}` : ''} · ${guest.members.length} guests</p></div><div class="household-actions"><button class="secondary-button guest-edit" data-id="${guest.id}">Edit</button><button class="icon-button guest-delete" data-id="${guest.id}" aria-label="Remove household">×</button></div></div><div class="guest-member-list">${members}</div>${guest.remarks ? `<p class="household-remarks">${escapeHtml(guest.remarks)}</p>` : ''}</article>`; }).join('') : '<div class="guest-empty"><span>♧</span><h3>No matching households</h3><p>Try a different search or add your first household.</p></div>';
+  document.querySelectorAll('.guest-edit').forEach((button) => button.onclick = () => openGuestEditor(guests.find((guest) => guest.id === button.dataset.id)));
+  document.querySelectorAll('.guest-delete').forEach((button) => button.onclick = () => { const guest = guests.find((item) => item.id === button.dataset.id); if (guest && confirm(`Remove ${guest.name}?`)) { saveGuestData(guests.filter((item) => item.id !== guest.id)); render(); } });
+}
+
+function exportGuests() {
+  const guests = getGuestData();
+  const escapeCsv = (value) => `"${String(value ?? '').replace(/^[=+\-@\t\r]/, "'$&").replace(/"/g, '""')}"`;
+  const rows = [['Household ID', 'Side', 'Household', 'Category', 'Phone', 'Priority', 'Invitation', 'Member', 'Type', 'Relationship', 'RSVP', 'Alcohol preference', 'Remarks'], ...guests.flatMap((guest) => guest.members.map((member) => [guest.id, guest.side, guest.name, guest.category, guest.phone, guest.priority, guest.invitation, member.name, member.type, member.relation, member.rsvp, member.alcohol, guest.remarks]))];
+  const url = URL.createObjectURL(new Blob(['\ufeff' + rows.map((row) => row.map(escapeCsv).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' })); const link = document.createElement('a'); link.href = url; link.download = 'wedding-guests-v2.csv'; document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 function bindEvents() {
   document.querySelectorAll('[data-page]').forEach((button) => button.addEventListener('click', () => { state.page = button.dataset.page; render(); }));
+  document.querySelector('#guest-add')?.addEventListener('click', () => openGuestEditor());
+  document.querySelector('#guest-close')?.addEventListener('click', () => document.querySelector('#guest-editor').classList.add('hidden'));
+  document.querySelector('#guest-cancel')?.addEventListener('click', () => document.querySelector('#guest-editor').classList.add('hidden'));
+  document.querySelector('#guest-add-member')?.addEventListener('click', () => { document.querySelector('#guest-members').insertAdjacentHTML('beforeend', memberRow()); bindMemberRows(); });
+  document.querySelector('#guest-search')?.addEventListener('input', renderGuestList);
+  document.querySelector('#guest-side-filter')?.addEventListener('change', renderGuestList);
+  document.querySelector('#guest-rsvp-filter')?.addEventListener('change', renderGuestList);
+  document.querySelector('#guest-export')?.addEventListener('click', exportGuests);
+  document.querySelector('#guest-form')?.addEventListener('submit', (event) => { event.preventDefault(); const guest = readGuestForm(); const guests = getGuestData(); const duplicate = guests.find((item) => item.id !== guest.id && item.name.toLowerCase() === guest.name.toLowerCase()); if (duplicate && !confirm(`Possible duplicate household: ${duplicate.name}. Save anyway?`)) return; saveGuestData(guest.id && guests.some((item) => item.id === guest.id) ? guests.map((item) => item.id === guest.id ? guest : item) : [guest, ...guests]); document.querySelector('#guest-editor').classList.add('hidden'); render(); });
+  if (state.page === 'guests') renderGuestList();
   document.querySelector('#sign-out')?.addEventListener('click', async () => { if (supabase) await supabase.auth.signOut(); state.session = null; state.user = null; render(); });
   document.querySelector('#toggle-password')?.addEventListener('click', (e) => { const input = document.querySelector('#password'); input.type = input.type === 'password' ? 'text' : 'password'; e.currentTarget.textContent = input.type === 'password' ? 'Show' : 'Hide'; });
   document.querySelector('#forgot')?.addEventListener('click', () => { document.querySelector('#login-message').textContent = 'Enter your email and we’ll send a reset link when Supabase is connected.'; });
